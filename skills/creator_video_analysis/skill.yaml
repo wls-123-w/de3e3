@@ -1,0 +1,8 @@
+name: "creator_video_analysis"
+title: "Creator Video Analysis"
+description: "Analyze a short-video creator by actually watching their works and writing a detailed report per work plus a replicate-and-innovate plan. Use when the user asks to study, benchmark or replicate a creator or a reference video."
+category: "Media"
+include_in_prompt: true
+skill_improvement:
+  managed: true
+  status: active
