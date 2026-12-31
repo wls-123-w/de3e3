@@ -105,3 +105,7 @@ license: MIT
 ## 本地整合（王柳）
 
 多 AI 分工调度时读 references/wangliu-collaboration-gates.md：分工复述确认、生成前硬关卡、四道门、项目清单。资产设定与生图提示词已安装，总控即本 skill。
+
+## 本地整合（王柳）
+
+项目交接读 references/project-card-template.md：各 skill 读写同一张项目卡，生成记录与版本以卡为准。

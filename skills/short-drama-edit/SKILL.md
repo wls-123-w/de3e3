@@ -78,3 +78,7 @@ license: MIT
 - 阶段边界与 `EDT-*` 规则表：[阶段职责与规则](references/stage-contract.md)
 - 可选 Remotion 叠加层安装与跨平台运行说明：[Remotion 图文叠加层](assets/remotion/README.md)
 - 完整剪辑单参考样例：[剪辑单样例](assets/剪辑单.md)
+
+## 本地整合（王柳）
+
+字幕文案、商用字体与声音卡点读 references/captions-fonts-audio.md。

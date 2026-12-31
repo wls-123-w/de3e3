@@ -67,3 +67,7 @@ license: MIT
 - Kling 4.0 四段结构、`@ImageN` 点名、智能分镜与音色：[Kling 4.0 提示词写法](references/kling-4.0.md)
 - MAGI-2 分段时间轴、首尾帧与参考互斥、增强开关：[MAGI-2 提示词写法](references/magi-2.md)
 - HappyWan 45 秒多镜合生、`图N` 编号与参考互斥：[HappyWan 提示词写法](references/happywan.md)
+
+## 本地整合（王柳）
+
+运镜词库与模型适配读 references/camera-and-model-adapters.md。

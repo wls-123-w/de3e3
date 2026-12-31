@@ -67,3 +67,7 @@ license: MIT
 ## 本地整合（王柳）
 
 拆一个博主的整套作品时，读 references/creator-account-analysis.md：逐条看内容、逐条详细报告、再合成复刻创新方案。
+
+## 本地整合（王柳）
+
+选题与前三秒钩子读 references/topic-and-hook.md。

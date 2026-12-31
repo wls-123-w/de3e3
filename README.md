@@ -1,6 +1,6 @@
 # 王柳的短视频制作 Skill 库
 
-带货视频与民族风视频的制作流程 skill 集合，供小柳、Codex 等支持 Agent Skills 的工具共用。共 8 个，按制作链分类如下，目录保持平铺以便工具识别。
+带货视频与民族风视频的制作流程 skill 集合，供小柳、Codex 等支持 Agent Skills 的工具共用。共 9 个，按制作链分类如下，目录保持平铺以便工具识别。
 
 ## 一、核心制作链（民族、带货共用）
 
@@ -12,6 +12,7 @@
 | `skills/short-drama-storyboard` | 分镜与首尾帧提示词：景别/机位/运镜 |
 | `skills/short-drama-video-prompts` | 视频与配乐提示词 |
 | `skills/short-drama-edit` | 剪辑与成片：拼接/字幕/混音/验收 |
+| `skills/short-drama-review` | 审查与质检：连戏核查/出片归因/返修清单 |
 
 ## 二、选题研究
 
@@ -28,7 +29,6 @@
 ## 待补
 
 - 带货专用 skill（卖点/钩子/口播/转化文案）
-- 审查复盘 skill（连戏核查/出片归因）
 
 ## 用法
 
