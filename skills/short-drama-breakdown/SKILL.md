@@ -63,3 +63,7 @@ license: MIT
 ### 6. 归档拆解记录
 
 将对标清单（隐私与脱敏边界见 [阶段规范](references/stage-contract.md)）、实测统计、可借鉴手法、同尺差距表及后续成片同尺复测结果整理写入 `项目开发/对标拆解.md`。
+
+## 本地整合（王柳）
+
+拆一个博主的整套作品时，读 references/creator-account-analysis.md：逐条看内容、逐条详细报告、再合成复刻创新方案。
