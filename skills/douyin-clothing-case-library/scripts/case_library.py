@@ -91,6 +91,22 @@ def triage(w, snap=None, now=None):
     return "creative_ref", "缺商业证据（成交/行为/评论意向均未达标）"
 
 
+def latest_snapshot(snaps, video_id):
+    cand=[x for x in snaps if x.get("video_id")==video_id]
+    return max(cand, key=lambda x: x.get("observed_at") or "") if cand else None
+
+
+def retriage(dd, work, now=None):
+    """按最新快照重算评级；manual_status 存在时不自动改。返回是否变化。"""
+    if work.get("manual_status"):
+        return False
+    snap=latest_snapshot(load(dd,"snapshots"), work.get("video_id"))
+    status,reason=triage(work,snap,now)
+    changed=work.get("status")!=status
+    work["status"],work["status_reason"]=status,reason
+    return changed
+
+
 def ingest(dd, table, new_rows):
     """幂等写入。works 按 video_id 去重（合并 sources）；snapshots 按
     (video_id, observed_at, source_locator) 去重；leads 按 lead_id；
@@ -105,22 +121,50 @@ def ingest(dd, table, new_rows):
         "breakdowns": lambda r: r.get("video_id"),
     }[table]
     idx = {keyf(r): r for r in rows}
-    added = merged = 0
+    added = merged = updated = 0
+    status_changes = []
     for r in new_rows:
         k = keyf(r)
         if k in idx:
             if table == "works":
                 old = idx[k]
+                before = old.get("status")
                 src = list(dict.fromkeys((old.get("sources") or []) + (r.get("sources") or [])))
                 if src != old.get("sources"):
                     old["sources"] = src
                     merged += 1
+                for fk, fv in r.items():
+                    if fk != "sources" and fv is not None and old.get(fk) != fv:
+                        old[fk] = fv
+                        updated += 1
+                save(dd, table, rows)
+                if retriage(dd, old):
+                    status_changes.append({"video_id": old.get("video_id"),
+                                           "from": before, "to": old.get("status")})
             continue
         rows.append(r); idx[k] = r; added += 1
+        if table == "works":
+            save(dd, table, rows)
+            before = r.get("status")
+            if retriage(dd, r):
+                status_changes.append({"video_id": r.get("video_id"),
+                                       "from": before, "to": r.get("status")})
     save(dd, table, rows)
+    if table == "snapshots":
+        works = load(dd, "works")
+        touched = {r.get("video_id") for r in new_rows}
+        for w in works:
+            if w.get("video_id") in touched:
+                before = w.get("status")
+                if retriage(dd, w):
+                    status_changes.append({"video_id": w.get("video_id"),
+                                           "from": before, "to": w.get("status")})
+        save(dd, "works", works)
     back = load(dd, table)  # 回读核对
     assert len(back) == len(rows), "回读行数不一致"
-    return {"table": table, "added": added, "merged_sources": merged, "total": len(back)}
+    return {"table": table, "added": added, "merged_sources": merged,
+            "updated_fields": updated, "status_changes": status_changes,
+            "total": len(back)}
 
 
 def validate(dd):
@@ -136,6 +180,9 @@ def validate(dd):
                 errs.append(f"{vid} 优先试制但商品关联未确认")
             if date_bucket(w.get("published_at")) != "main":
                 errs.append(f"{vid} 优先试制但不在主窗口")
+            snap = latest_snapshot(load(dd, "snapshots"), vid)
+            if triage(w, snap)[0] != "priority":
+                errs.append(f"{vid} 优先试制但缺商业证据（成交/行为/评论意向均未达标）")
     for lead in load(dd, "leads"):
         if lead.get("status") == "promoted" and not lead.get("video_id"):
             errs.append(f"lead {lead.get('lead_id')} 无 video_id 不得 promoted")
@@ -168,13 +215,20 @@ def funnel(dd, now=None):
         out["date_buckets"][b] = out["date_buckets"].get(b, 0) + 1
         out["full_watch"] += w.get("watch_scope") == "full"
         out["product_confirmed"] += w.get("product_link_evidence") == "confirmed"
-    seen = set()
+    out["snapshots_total"] = len(snaps)
+    latest = {}
     for s in snaps:
-        if s.get("video_id") in seen:
-            continue
-        seen.add(s.get("video_id"))
+        vid = s.get("video_id")
+        if vid not in latest or (s.get("observed_at") or "") > (latest[vid].get("observed_at") or ""):
+            latest[vid] = s
+    out["works_with_snapshot"] = len(latest)
+    inter = 0
+    for s in latest.values():
+        sig = s.get("signals") or {}
         for k in out["signals"]:
-            out["signals"][k] += (s.get("signals") or {}).get(k) is True
+            out["signals"][k] += sig.get(k) is True
+        inter += all(sig.get(k) is True for k in out["signals"])
+    out["signals_intersection"] = inter
     return out
 
 
@@ -237,8 +291,9 @@ def selftest():
     # 账号获赞混入/缺真货: 由字段纪律拦截——validate 查 priority 前置条件
     with tempfile.TemporaryDirectory() as dd:
         w = dict(base, status="priority", watch_scope="none")
-        ingest(dd, "works", [w])
+        save(dd, "works", [w])  # 直写绕过入库降级，测 validate 本身
         check("validate 拦截未看全的优先试制", True, len(validate(dd)) > 0)
+        ingest(dd, "works", [dict(base, sources=["B:词0"])])
         # 同 ID 多链接去重 + 重跑幂等
         ingest(dd, "works", [dict(base, url="https://www.douyin.com/video/7000000000000000001",
                                   sources=["B:词1"])])
@@ -257,6 +312,34 @@ def selftest():
         hits = query(dd, "男装通勤，一个人一个机位，怎样展示抬手后的下摆位置")
         check("模板检索已知命中", "T-test", hits[0]["template_id"] if hits else None)
         check("模板检索零命中", 0, len(query(dd, "泳装潜水面镜防雾")))
+    # 回归1: 同一作品补证后评级更新（先无证据 creative_ref，补支付快照 -> priority）
+    with tempfile.TemporaryDirectory() as dd:
+        recent_real = (datetime.now(TZ) - timedelta(days=3)).isoformat()
+        w = {"video_id": "7000000000000000002", "published_at": recent_real,
+             "watch_scope": "full", "product_link_evidence": "confirmed",
+             "status": "creative_ref"}
+        ingest(dd, "works", [w])
+        check("补证前评级", "creative_ref", load(dd, "works")[0]["status"])
+        ingest(dd, "snapshots", [{"video_id": w["video_id"],
+                "observed_at": datetime.now(TZ).isoformat(), "source_locator": "test",
+                "signals": {"payment": True}}])
+        check("回归:补证后评级更新", "priority", load(dd, "works")[0]["status"])
+        # 回归2: 漏斗计入新快照（首个无信号、第二个有支付）
+        ingest(dd, "snapshots", [{"video_id": w["video_id"],
+                "observed_at": (datetime.now(TZ) + timedelta(hours=1)).isoformat(),
+                "source_locator": "test2", "signals": {"payment": True, "behavior": True}}])
+        f = funnel(dd)
+        check("回归:漏斗快照总数", 2, f["snapshots_total"])
+        check("回归:漏斗用最新快照信号", 1, f["signals"]["behavior"])
+        # 回归3: 缺证据不得进优先试制（入库自动降级 + validate 拦截直写）
+        w2 = dict(w, video_id="7000000000000000003", status="priority")
+        ingest(dd, "works", [w2])
+        got = [x for x in load(dd, "works") if x["video_id"] == w2["video_id"]][0]
+        check("回归:缺证据入库降级", "creative_ref", got["status"])
+        got["status"] = "priority"
+        save(dd, "works", load(dd, "works")[:-1] + [got])
+        check("回归:validate拦截缺证据优先试制", True,
+              any("缺商业证据" in e for e in validate(dd)))
     return results
 
 
