@@ -1,8 +1,0 @@
-name: "multi_ai_video_production"
-title: "Multi-AI Video Production"
-description: "Coordinate planning, image generation and video generation across the AI tools the user assigns, with verified transfers and continuous shots. Use when the user wants several AI services to make one video together."
-category: "Media"
-include_in_prompt: true
-skill_improvement:
-  managed: true
-  status: active
