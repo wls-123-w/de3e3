@@ -61,6 +61,15 @@ def comment_intent_ok(n, k, categories, anomaly=False):
     return n >= c["min_n"] and k >= c["min_k"] and len(categories or []) >= c["min_strong_categories"]
 
 
+def payment_ok(w, snap):
+    """支付证据须对上来源、视频ID、目标商品、归因周期，缺一不算可核成交。"""
+    ev = (snap or {}).get("payment_evidence") or {}
+    return bool(ev.get("source") and ev.get("attribution_window")
+                and ev.get("video_id") == w.get("video_id")
+                and w.get("target_product")
+                and ev.get("target_product") == w.get("target_product"))
+
+
 def triage(w, snap=None, now=None):
     """返回 (status, reason)。snap 为该作品最新快照 dict 或 None。"""
     snap = snap or {}
@@ -76,8 +85,8 @@ def triage(w, snap=None, now=None):
     if w.get("product_link_evidence") != "confirmed":
         return "creative_ref", "缺目标商品关联证据，只学创意"
     sig = snap.get("signals") or {}
-    if sig.get("payment") is True:
-        return "priority", "商业条件(a)单条可核支付"
+    if sig.get("payment") is True and payment_ok(w, snap):
+        return "priority", "商业条件(a)单条可核支付（来源/ID/商品/归因已对上）"
     b = snap.get("behavior") or {}
     num, den, base_den, rate, base_rate = (b.get("numerator"), b.get("denominator"),
         b.get("baseline_denominator"), b.get("rate"), b.get("baseline_rate"))
@@ -126,7 +135,7 @@ def ingest(dd, table, new_rows):
     for r in new_rows:
         k = keyf(r)
         if k in idx:
-            if table == "works":
+            if table in ("works", "breakdowns"):
                 old = idx[k]
                 before = old.get("status")
                 src = list(dict.fromkeys((old.get("sources") or []) + (r.get("sources") or [])))
@@ -138,7 +147,7 @@ def ingest(dd, table, new_rows):
                         old[fk] = fv
                         updated += 1
                 save(dd, table, rows)
-                if retriage(dd, old):
+                if table == "works" and retriage(dd, old):
                     status_changes.append({"video_id": old.get("video_id"),
                                            "from": before, "to": old.get("status")})
             continue
@@ -183,6 +192,16 @@ def validate(dd):
             snap = latest_snapshot(load(dd, "snapshots"), vid)
             if triage(w, snap)[0] != "priority":
                 errs.append(f"{vid} 优先试制但缺商业证据（成交/行为/评论意向均未达标）")
+            bd = [b for b in load(dd, "breakdowns") if b.get("video_id") == vid]
+            if not bd:
+                errs.append(f"{vid} 优先试制但无画面拆解")
+            else:
+                tid = bd[0].get("template_id")
+                tpl = [t for t in load(dd, "templates") if t.get("template_id") == tid]
+                feasible = bool(w.get("feasible_plan")) or bool(
+                    tpl and (tpl[0].get("experiments") or tpl[0].get("materials")))
+                if not feasible:
+                    errs.append(f"{vid} 优先试制但无可行拍法（模板/试拍提案缺失）")
     for lead in load(dd, "leads"):
         if lead.get("status") == "promoted" and not lead.get("video_id"):
             errs.append(f"lead {lead.get('lead_id')} 无 video_id 不得 promoted")
@@ -264,7 +283,11 @@ def selftest():
     s2 = {"comment_sample": {"n": 6, "k": 4, "strong_categories": ["求购入口", "补货"]}}
     check("评论意向反例 n=6 k=4", "creative_ref", triage(base, s2, now)[0])
     # 关闭评论但有可核单条支付 -> 成交分支
-    s3 = {"comment_sample": {"n": 0, "k": 0, "ratio": None}, "signals": {"payment": True}}
+    pay_ev = {"source": "授权后台导出", "video_id": base["video_id"],
+              "target_product": "测试大衣", "attribution_window": "发布后7天"}
+    base = dict(base, target_product="测试大衣")
+    s3 = {"comment_sample": {"n": 0, "k": 0, "ratio": None}, "signals": {"payment": True},
+          "payment_evidence": pay_ev}
     check("关闭评论+可核支付", "priority", triage(base, s3, now)[0])
     # 标称近期的旧视频
     old = dict(base, published_at=(now - timedelta(days=60)).isoformat())
@@ -317,17 +340,23 @@ def selftest():
         recent_real = (datetime.now(TZ) - timedelta(days=3)).isoformat()
         w = {"video_id": "7000000000000000002", "published_at": recent_real,
              "watch_scope": "full", "product_link_evidence": "confirmed",
-             "status": "creative_ref"}
+             "target_product": "测试大衣", "status": "creative_ref"}
         ingest(dd, "works", [w])
         check("补证前评级", "creative_ref", load(dd, "works")[0]["status"])
         ingest(dd, "snapshots", [{"video_id": w["video_id"],
                 "observed_at": datetime.now(TZ).isoformat(), "source_locator": "test",
-                "signals": {"payment": True}}])
+                "signals": {"payment": True},
+                "payment_evidence": {"source": "授权后台", "video_id": w["video_id"],
+                                     "target_product": "测试大衣",
+                                     "attribution_window": "7天"}}])
         check("回归:补证后评级更新", "priority", load(dd, "works")[0]["status"])
         # 回归2: 漏斗计入新快照（首个无信号、第二个有支付）
         ingest(dd, "snapshots", [{"video_id": w["video_id"],
                 "observed_at": (datetime.now(TZ) + timedelta(hours=1)).isoformat(),
-                "source_locator": "test2", "signals": {"payment": True, "behavior": True}}])
+                "source_locator": "test2", "signals": {"payment": True, "behavior": True},
+                "payment_evidence": {"source": "授权后台", "video_id": w["video_id"],
+                                     "target_product": "测试大衣",
+                                     "attribution_window": "7天"}}])
         f = funnel(dd)
         check("回归:漏斗快照总数", 2, f["snapshots_total"])
         check("回归:漏斗用最新快照信号", 1, f["signals"]["behavior"])
@@ -340,6 +369,40 @@ def selftest():
         save(dd, "works", load(dd, "works")[:-1] + [got])
         check("回归:validate拦截缺证据优先试制", True,
               any("缺商业证据" in e for e in validate(dd)))
+    # 回归: 优先试制支付证据三情况
+    check("支付证据:只有成交标记", "creative_ref",
+          triage(base, {"signals": {"payment": True}}, now)[0])
+    check("支付证据:商品不匹配", "creative_ref",
+          triage(base, {"signals": {"payment": True},
+                        "payment_evidence": dict(pay_ev, target_product="别的商品")}, now)[0])
+    check("支付证据:ID不匹配", "creative_ref",
+          triage(base, {"signals": {"payment": True},
+                        "payment_evidence": dict(pay_ev, video_id="7000000000000000999")}, now)[0])
+    check("支付证据:缺归因周期", "creative_ref",
+          triage(base, {"signals": {"payment": True},
+                        "payment_evidence": {k: v for k, v in pay_ev.items()
+                                             if k != "attribution_window"}}, now)[0])
+    check("支付证据:齐全且匹配", "priority", triage(base, s3, now)[0])
+    with tempfile.TemporaryDirectory() as dd:
+        recent_real = (datetime.now(TZ) - timedelta(days=3)).isoformat()
+        w = {"video_id": "7000000000000000004", "published_at": recent_real,
+             "watch_scope": "full", "product_link_evidence": "confirmed",
+             "target_product": "测试大衣", "status": "priority"}
+        save(dd, "works", [w])
+        save(dd, "snapshots", [{"video_id": w["video_id"],
+              "observed_at": datetime.now(TZ).isoformat(), "source_locator": "test",
+              "signals": {"payment": True},
+              "payment_evidence": {"source": "授权后台", "video_id": w["video_id"],
+                                   "target_product": "测试大衣",
+                                   "attribution_window": "7天"}}])
+        check("validate:有支付证据无拆解拦截", True,
+              any("无画面拆解" in e for e in validate(dd)))
+        save(dd, "breakdowns", [{"video_id": w["video_id"], "template_id": "T-x"}])
+        check("validate:有拆解无可行拍法拦截", True,
+              any("无可行拍法" in e for e in validate(dd)))
+        save(dd, "templates", [{"template_id": "T-x", "materials": "真货1件",
+                                "experiments": [{"experiment_id": "E1"}]}])
+        check("validate:证据齐全且匹配通过", [], validate(dd))
     return results
 
 
